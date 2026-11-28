@@ -171,6 +171,32 @@ uv run python -m besiege_cli run `
 The CLI validates the machine and controller before launch, binds every run to
 a unique run ID, and writes outputs under `datacache/runs/`.
 
+### Batch independent submissions
+
+Each caller submits its own BSG and controller with the usual `run` command.
+Set `BUILDARENA_BATCH_SIZE=4` in the search process environment or pass
+`--batch-size 4` on each call. Start the submissions concurrently so the
+queue can fill. Each call blocks until its own result is available in its
+run directory. The default batch size is 1, which runs the standalone flow.
+
+Submissions with the same sandbox and run settings share a batch. By default
+the queue waits for a full batch. `--batch-max-wait SECONDS` allows an
+undersized batch to start after that wait. `--batch-spacing UNITS` sets the
+minimum horizontal gap between the groups' block centers after accounting
+for each group’s size. Pick a gap that accommodates motion during the test.
+Use `--batch-env NAME` for controller parameters supplied via the caller's
+environment. The selected variables are saved with the queued request.
+
+Batch mode supports JSON timelines and Python controllers that use the
+standard ControllerClient for per-block observations and actions. Each result
+includes a `batch_result.json` receipt and its own status, controller output
+and optional trajectory CSV. GUIDs and positions are mapped back to the
+original candidate. Python submissions can select their own live telemetry
+targets. Video, camera editing, custom profiles, bulk or dynamic telemetry,
+and controller prestart use exclusive
+runs or require the standalone runner. Exact candidate structural integrity
+and raw game-wide mod files require a standalone run.
+
 ## Useful commands
 
 ```powershell

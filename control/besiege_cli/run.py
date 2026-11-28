@@ -962,6 +962,17 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 0
 
 
+def _dispatch_run(args: argparse.Namespace) -> int:
+    if args.batch_size == 1:
+        from .batch_queue import standalone_game_lock
+
+        with standalone_game_lock(resolve_besiege_data(args.besiege_data)):
+            return cmd_run(args)
+    from .batch_run import dispatch_run
+
+    return dispatch_run(args)
+
+
 def add_run_parser(subparsers: argparse._SubParsersAction, common_args) -> None:
     parser = subparsers.add_parser(
         "run",
@@ -1112,4 +1123,20 @@ def add_run_parser(subparsers: argparse._SubParsersAction, common_args) -> None:
         default=600.0,
         help="Max seconds a .py controller subprocess may run before it is terminated and the run fails.",
     )
-    parser.set_defaults(func=cmd_run)
+    parser.add_argument(
+        "--batch-size", type=int, default=os.environ.get("BUILDARENA_BATCH_SIZE", "1"),
+        help="Run this many compatible submissions together. 1 uses the standalone runner.",
+    )
+    parser.add_argument(
+        "--batch-max-wait", type=float, default=os.environ.get("BUILDARENA_BATCH_MAX_WAIT"),
+        help="Seconds to wait before running a partial batch. By default wait for a full batch.",
+    )
+    parser.add_argument(
+        "--batch-spacing", type=float, default=os.environ.get("BUILDARENA_BATCH_SPACING", "100"),
+        help="Minimum horizontal gap between candidate block centers, extended by their bounds.",
+    )
+    parser.add_argument(
+        "--batch-env", action="append", default=[], metavar="NAME",
+        help="Forward this caller environment variable to its controller in batch mode (repeatable).",
+    )
+    parser.set_defaults(func=_dispatch_run)
