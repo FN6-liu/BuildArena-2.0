@@ -37,6 +37,14 @@ from .machine import ControlChannel
 _KEYLIST_POSITION_NAME = re.compile(r"^keylist_(\d+)$")
 
 _REQUIRED_EVENT_FIELDS = ("time", "channel", "value")
+PHYSICS_STEP_SECONDS = 0.02
+
+
+def release_timeline_controls(events, end):
+    """Return zero-value events for channels still active at playback end."""
+    last = {(e["block_guid"], e["channel"]): e for e in events}
+    return [{**e, "time": end + PHYSICS_STEP_SECONDS, "value": 0.0}
+            for e in last.values() if float(e["value"]) != 0]
 
 
 def read_timeline_json(path: str | Path) -> dict[str, object]:

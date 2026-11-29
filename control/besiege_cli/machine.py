@@ -571,6 +571,7 @@ def prepare_machine_bsg(
     run_id: str,
     recorder_enabled: bool = True,
     recorder_hz: float = TELEMETRY_SAMPLE_RATE_HZ,
+    ground_y_offset: float = 0.0,
 ) -> Path:
     """Write the temporary prepared copy of ``source_bsg`` used for one run.
 
@@ -592,6 +593,11 @@ def prepare_machine_bsg(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     tree, _, _ = parse_bsg(source_bsg, catalog_path=None)
     root = tree.getroot()
+    if ground_y_offset:
+        position = root.find("./Global/Position")
+        if position is None or "y" not in position.attrib:
+            raise ValueError("Moving a BSG onto the flat level requires Global/Position/@y.")
+        position.set("y", str(float(position.attrib["y"]) + ground_y_offset))
     for block in root.findall("./Blocks/Block"):
         if not block.attrib.get("guid"):
             block.set("guid", str(uuid.uuid4()))

@@ -185,7 +185,10 @@ undersized batch to start after that wait. `--batch-spacing UNITS` sets the
 minimum horizontal gap between the groups' block centers after accounting
 for each group’s size. Pick a gap that accommodates motion during the test.
 Use `--batch-env NAME` for controller parameters supplied via the caller's
-environment. The selected variables are saved with the queued request.
+environment. The queue saves each declared variable's value or absence with the
+request. If a member omits a variable declared by another member or by the queue
+worker, its controller sees that variable as unset and can use its own default.
+This also applies when the queue runs the member individually.
 
 Batch mode supports JSON timelines and Python controllers that use the
 standard ControllerClient for per-block observations and actions. Each result
@@ -196,6 +199,12 @@ targets. Video, camera editing, custom profiles, bulk or dynamic telemetry,
 and controller prestart use exclusive
 runs or require the standalone runner. Exact candidate structural integrity
 and raw game-wide mod files require a standalone run.
+
+Use `--native-level /path/to/BuildArenaSuperflat.blv` with the optional
+[level bridge](../docs/fine-search.zh-CN.md#在超平坦场地合批) to load an independent
+flat level in the game's local editor. Compatible submissions share the level.
+Each member's `flat_level.json` identifies the loaded level and reports its
+ground height and bounds in the same coordinates as that member's telemetry.
 
 ## Useful commands
 

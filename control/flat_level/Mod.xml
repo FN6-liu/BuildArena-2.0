@@ -1,0 +1,19 @@
+<Mod>
+    <Name>BuildArenaFlatLevel</Name>
+    <Author>M-E-L-S</Author>
+    <Version>1.1.0</Version>
+    <Description>Native and static flat test levels for the BuildArena runner.</Description>
+    <Debug>false</Debug>
+    <MultiplayerCompatible>true</MultiplayerCompatible>
+    <LoadInTitleScreen />
+    <Assemblies>
+        <Assembly path="BuildArenaFlatLevel.dll" />
+    </Assemblies>
+    <Blocks />
+    <Entities />
+    <Triggers />
+    <Events />
+    <Keys />
+    <Resources />
+    <ID>1f613b63-3feb-4fad-9627-7805f028f3d0</ID>
+</Mod>

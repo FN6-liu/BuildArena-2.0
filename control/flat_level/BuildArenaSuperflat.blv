@@ -1,0 +1,17 @@
+<Level>
+    <LevelSettings EditorVersion="0.8" Environment="None" UseVoting="False"
+                   CurtainMode="False" AllowExcessPlayers="True" HidePlayerLabels="True"
+                   AllowCopyMachine="True" allowModMachines="True">
+        <DisableBounds Enabled="True" Locked="True" />
+    </LevelSettings>
+    <Objects>
+        <Object ID="70000001" Prefab="7000">
+            <Position x="0" y="-2" z="0" />
+            <Scale x="1600" y="2" z="1600" />
+            <Data>
+                <String key="bmt-lel-name">BuildArena Superflat Ground</String>
+                <Boolean key="bmt-lel-enable-physics">False</Boolean>
+            </Data>
+        </Object>
+    </Objects>
+</Level>

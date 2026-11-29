@@ -1,0 +1,7 @@
+{
+  "operator": "sweep_neighbors",
+  "anchor": "default",
+  "vary": ["design.hub_offset"],
+  "steps": [1, 2, 3, 4],
+  "reason": "固定驱动时间，分别测量四个安装偏移下的轮毂间距"
+}

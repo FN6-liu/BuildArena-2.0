@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+from functools import partial
 import hashlib
 import json
 import math
@@ -15,18 +16,21 @@ from uuid import uuid4
 import xml.etree.ElementTree as ET
 
 from controller_sdk.protocol import (
-    TELEMETRY_SAMPLE_RATE_HZ, TIMELINE_SCHEMA, atomic_write_json, normalize_telemetry_target_guids,
+    FLAT_LEVEL_RECEIPT_FILE, TELEMETRY_SAMPLE_RATE_HZ, TIMELINE_SCHEMA, atomic_write_json,
+    normalize_telemetry_target_guids,
 )
 
+from .batch_env import member_environment
 from .batch_machine import BatchPlacement, assemble_batch
 from .batch_queue import BatchRequest, coordinate_run, game_queue_dir
 from .control_bindings import build_control_bindings
 from .machine import guids_for_block_indices, infer_channels, parse_bsg, prepare_machine_bsg
 from .paths import datacache_dir, resolve_besiege_data, resolve_channel_catalog
 from .run_status import RunStatus
-from .timeline import installed_timeline_payload, read_timeline_json, resolve_timeline_events, shift_timeline_events
-
-PHYSICS_STEP_SECONDS = 0.02
+from .timeline import (
+    PHYSICS_STEP_SECONDS, installed_timeline_payload, read_timeline_json,
+    release_timeline_controls, resolve_timeline_events, shift_timeline_events,
+)
 
 
 def dispatch_run(args: argparse.Namespace) -> int:
@@ -44,8 +48,14 @@ def dispatch_run(args: argparse.Namespace) -> int:
     args.besiege_data = str(resolve_besiege_data(args.besiege_data).resolve())
     args.catalog = str(resolve_channel_catalog(args.catalog).resolve())
     args.batch_kind = Path(args.controller).suffix.lower()
-    args.batch_env = {key: os.environ[key] for key in args.batch_env if key in os.environ}
-    args.batch_fingerprints = {path: _fingerprint(path) for path in (args.bsg, args.controller)}
+    args.batch_env = {key: os.environ.get(key) for key in args.batch_env}
+    inputs = [args.bsg, args.controller]
+    for option in ("flat_level", "native_level"):
+        if path := getattr(args, option, None):
+            resolved = str(Path(path).resolve(strict=True))
+            setattr(args, option, resolved)
+            inputs.append(resolved)
+    args.batch_fingerprints = {path: _fingerprint(path) for path in inputs}
     if not args.run_dir:
         args.run_dir = str(
             datacache_dir() / "control_experiments" / (args.experiment or "unspecified") / "runs"
@@ -66,7 +76,7 @@ def dispatch_run(args: argparse.Namespace) -> int:
         sort_keys=True,
     )
     return coordinate_run(
-        args, execute_batch,
+        args, partial(execute_batch, worker_env_names=tuple(args.batch_env)),
         queue_dir=game_queue_dir(Path(args.besiege_data)),
         batch_size=1 if independent else args.batch_size,
         max_wait=args.batch_max_wait,
@@ -101,27 +111,23 @@ def _set_member_status(request: BatchRequest, phase: str, *, error: str = "") ->
     status.set_phase(phase, result={"completed": "ok", "failed": "failed"}.get(phase, "running"), error=error)
 
 
-def _run_individually(request: BatchRequest) -> int:
+def _run_individually(request: BatchRequest, env_names: set[str]) -> int:
     from .run import cmd_run
 
-    previous_env = {key: os.environ.get(key) for key in request.args.batch_env}
     previous_dir = Path.cwd()
     try:
         os.chdir(request.cwd)
-        os.environ.update(request.args.batch_env)
-        return cmd_run(request.args)
+        return cmd_run(request.args, controller_env=member_environment(env_names, request.args.batch_env))
     finally:
         os.chdir(previous_dir)
-        for key, value in previous_env.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
 
 
-def execute_batch(requests: list[BatchRequest], batch_dir: Path) -> dict[str, int]:
+def execute_batch(requests: list[BatchRequest], batch_dir: Path, *,
+                  worker_env_names: tuple[str, ...] = ()) -> dict[str, int]:
     from .run import cmd_run
 
+    # The process holding the queue lock may be a submitter from another group.
+    env_names = set(worker_env_names).union(*(request.args.batch_env for request in requests))
     outcomes = {}
     members = []
     prepared = []
@@ -129,7 +135,7 @@ def execute_batch(requests: list[BatchRequest], batch_dir: Path) -> dict[str, in
         try:
             _verify_inputs(request.args)
             if len(requests) == 1:
-                return {request.request_id: _run_individually(request)}
+                return {request.request_id: _run_individually(request, env_names)}
             machine, events = _prepare_member(request)
         except (OSError, ValueError, RuntimeError, ET.ParseError) as exc:
             _set_member_status(request, "failed", error=str(exc))
@@ -142,7 +148,7 @@ def execute_batch(requests: list[BatchRequest], batch_dir: Path) -> dict[str, in
     if len(members) == 1:
         member = members[0]
         try:
-            outcomes[member.request_id] = _run_individually(member)
+            outcomes[member.request_id] = _run_individually(member, env_names)
         except (OSError, ValueError, RuntimeError, ET.ParseError) as exc:
             _set_member_status(member, "failed", error=str(exc))
             outcomes[member.request_id] = 1
@@ -157,7 +163,7 @@ def execute_batch(requests: list[BatchRequest], batch_dir: Path) -> dict[str, in
         print(f"Shared machine could not be assembled ({exc}); running its members individually.", flush=True)
         for member in members:
             try:
-                outcomes[member.request_id] = _run_individually(member)
+                outcomes[member.request_id] = _run_individually(member, env_names)
             except (OSError, ValueError, RuntimeError, ET.ParseError) as error:
                 _set_member_status(member, "failed", error=str(error))
                 outcomes[member.request_id] = 1
@@ -176,7 +182,7 @@ def execute_batch(requests: list[BatchRequest], batch_dir: Path) -> dict[str, in
             for member, placement in zip(members, placements, strict=True)
             for guid in (member.args.batch_targets or placement.guid_map)
         ] if any(member.args.batch_targets for member in members) else ()
-        args.controller = str(_live_plan(batch_dir, members, prepared, placements, results_file))
+        args.controller = str(_live_plan(batch_dir, members, prepared, placements, results_file, env_names))
         args.controller_timeout += 15
     else:
         args.controller = str(_batch_timeline(
@@ -211,6 +217,7 @@ def _prepare_member(request: BatchRequest) -> tuple[Path, list[dict]]:
     args = request.args
     destination = Path(args.run_dir)
     destination.mkdir(parents=True, exist_ok=True)
+    (destination / FLAT_LEVEL_RECEIPT_FILE).unlink(missing_ok=True)
     _set_member_status(request, "prepared")
     bsg = destination / f"{Path(args.bsg).stem}_prepared.bsg"
     prepare_machine_bsg(
@@ -263,24 +270,18 @@ def _batch_timeline(
     end = max(float(events[-1]["time"]) for _, events in prepared)
     combined = []
     for (_, events), placement in zip(prepared, placements, strict=True):
-        last = {}
+        member_events = []
         for event in events:
             guid = placement.guid_map[str(event["block_guid"]).lower()]
             channel = str(event["channel"])
-            combined.append({
+            member_events.append({
                 "time": float(event["time"]) + pre_hold,
                 "block_guid": guid, "channel": channel, "value": event["value"],
             })
-            last[(guid, channel)] = float(event["value"])
+        combined.extend(member_events)
         member_end = float(events[-1]["time"])
         if member_end < end or post_hold > 0:
-            combined.extend(
-                {
-                    "time": member_end + pre_hold + PHYSICS_STEP_SECONDS,
-                    "block_guid": guid, "channel": channel, "value": 0.0,
-                }
-                for (guid, channel), value in last.items() if value != 0
-            )
+            combined.extend(release_timeline_controls(member_events, member_end + pre_hold))
     if post_hold > 0:
         final_channel = combined[-1]
         playback_end = end + pre_hold + max(post_hold, PHYSICS_STEP_SECONDS)
@@ -290,7 +291,7 @@ def _batch_timeline(
     return path
 
 
-def _live_plan(batch_dir: Path, members, prepared, placements, results_file: Path) -> Path:
+def _live_plan(batch_dir: Path, members, prepared, placements, results_file: Path, env_names: set[str]) -> Path:
     plan = []
     for member, (bsg, _), placement in zip(members, prepared, placements, strict=True):
         args = member.args
@@ -300,7 +301,9 @@ def _live_plan(batch_dir: Path, members, prepared, placements, results_file: Pat
             "offset": placement.offset, "timeout": args.controller_timeout,
             "cwd": str(member.cwd), "env": args.batch_env, "tracked_guids": args.batch_targets,
         })
-    atomic_write_json(batch_dir / "live_plan.json", {"members": plan, "results": str(results_file)})
+    atomic_write_json(batch_dir / "live_plan.json", {
+        "members": plan, "results": str(results_file), "env_names": sorted(env_names),
+    })
     runner = batch_dir / "combined_controller.py"
     runner.write_text(
         "from pathlib import Path\nfrom besiege_cli.batch_live import run_live_batch\n\n"
@@ -313,6 +316,8 @@ def _live_plan(batch_dir: Path, members, prepared, placements, results_file: Pat
 def _publish_results(members, prepared, placements, shared: Path, live_results: dict, shared_error: str):
     summary_path = shared / "summary.json"
     shared_summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.is_file() else {}
+    receipt = shared / FLAT_LEVEL_RECEIPT_FILE
+    flat_level = json.loads(receipt.read_text(encoding="utf-8")) if receipt.is_file() else None
     cutoffs = {}
     summaries = {}
     outcomes = {}
@@ -350,6 +355,11 @@ def _publish_results(members, prepared, placements, shared: Path, live_results: 
             "offset": placement.offset, "guid_map": placement.guid_map,
             "block_index_map": placement.block_index_map,
         })
+        if flat_level is not None:
+            atomic_write_json(destination / FLAT_LEVEL_RECEIPT_FILE, {
+                **flat_level, "x": flat_level["x"] - placement.offset[0],
+                "z": flat_level["z"] - placement.offset[2],
+            })
         summaries[member.request_id] = summary, failure
         outcomes[member.request_id] = int(bool(failure))
 

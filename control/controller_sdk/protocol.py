@@ -21,6 +21,8 @@ TOOLKIT_MOD_VERSION = "2.0.9"
 TOOLKIT_MOD_ENTRY = f"{TOOLKIT_MOD_ID}~L~{TOOLKIT_MOD_VERSION}~{TOOLKIT_MOD_NAME}"
 TOOLKIT_DATA_DIR_NAME = f"BuildArenaToolKit_{TOOLKIT_MOD_ID}"
 TOOLKIT_WORKSHOP_ITEM_ID = "3795335349"
+FLAT_LEVEL_SCHEMA = "buildarena.flat_level.v1"
+FLAT_LEVEL_RECEIPT_FILE = "flat_level.json"
 BESIEGE_DLC_APP_IDS = (
     ("2165710", "The Splintered Sea", "water"),
     ("3639470", "The Broken Beyond", "space-flight"),

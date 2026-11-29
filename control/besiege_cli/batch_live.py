@@ -47,6 +47,7 @@ from controller_sdk.telemetry_codec import (
     encode_machine_section,
     encode_telemetry_marker,
 )
+from .batch_env import member_environment
 
 ALIVE_COUNT = MACHINE_FIELD_BITS["alive_block_count"]
 
@@ -64,7 +65,7 @@ class LiveMember:
     tracked_guids: frozenset[str]
     timeout: float
     cwd: Path | None
-    env: dict[str, str]
+    env: dict[str, str | None]
     process: subprocess.Popen | None = None
     deadline: float = 0.0
     started_at: float | None = None
@@ -106,6 +107,7 @@ class LiveMember:
         bindings: dict[str, Any],
         first_frame: TelemetryFrame,
         usable_channel_indices: set[int],
+        env_names: set[str],
     ) -> None:
         targets = []
         for target in table["targets"]:
@@ -152,7 +154,7 @@ class LiveMember:
         atomic_write_json(
             path, {**bindings, "run_id": self.request_id, "blocks": block_bindings}, durable=False
         )
-        environment = {**os.environ, **self.env}
+        environment = member_environment(env_names, self.env)
         environment.pop("BUILDARENA_CONTROLLER_READY", None)
         environment.update({
             ENV_RUN_ID: self.request_id,
@@ -163,9 +165,9 @@ class LiveMember:
             ENV_CHANNEL_CATALOG: os.environ[ENV_CHANNEL_CATALOG],
             "BUILDARENA_MANUAL_CAMERA_COUNT": "0",
         })
-        control_root = str(Path(__file__).resolve().parents[1])
-        paths = [control_root, environment.get("PYTHONPATH", "")]
-        environment["PYTHONPATH"] = os.pathsep.join(path for path in paths if path)
+        control_root = Path(__file__).resolve().parents[1]
+        paths = [str(control_root), environment.get("PYTHONPATH", ""), str(control_root.parent)]
+        environment["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(filter(None, paths)))
         log_path = self.run_dir / "logs" / "controller.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with log_path.open("w", encoding="utf-8") as log:
@@ -317,6 +319,7 @@ def _relay(client: ControllerClient, members: list[LiveMember], frame: Telemetry
 def run_live_batch(plan_path: Path) -> int:
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     members = [LiveMember.from_plan(member) for member in plan["members"]]
+    env_names = set(plan.get("env_names", ())).union(*(member.env for member in members))
     results = Path(plan["results"])
     client: ControllerClient | None = None
     common_error: str | None = None
@@ -336,7 +339,7 @@ def run_live_batch(plan_path: Path) -> int:
         usable = {channel.index for channel in (*client.channels, *client.sliders)}
         for member in members:
             try:
-                member.attach(table, bindings, first_frame, usable)
+                member.attach(table, bindings, first_frame, usable, env_names)
             except Exception as exc:
                 member.finish(1, first_frame.simulation_time, f"Cannot start controller: {exc}")
         _relay(client, members, first_frame)

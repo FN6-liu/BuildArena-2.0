@@ -4,19 +4,28 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import csv
 import json
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
+
+import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "control"))
 sys.path.insert(0, str(REPO_ROOT))
 
 from besiege_cli.batch_machine import assemble_batch
+from besiege_cli.batch_live import LiveMember
 from besiege_cli.batch_queue import BatchRequest, coordinate_run
-from besiege_cli.batch_run import PHYSICS_STEP_SECONDS, _batch_timeline, _split_telemetry
+from besiege_cli.batch_run import PHYSICS_STEP_SECONDS, _batch_timeline, _publish_results, _split_telemetry, execute_batch
+from besiege_cli.flat_level import load_flat_level
+from besiege_cli.machine import prepare_machine_bsg
+from controller_sdk.protocol import ENV_CHANNEL_CATALOG
 
 
 SOURCE = """<Machine name="Sample" bsgVersion="1">
@@ -78,6 +87,68 @@ class BatchRunTests(unittest.TestCase):
         self.assertEqual([item["value"] for item in first], [1.0, 0.0])
         self.assertAlmostEqual(first[1]["time"] - first[0]["time"], PHYSICS_STEP_SECONDS)
         self.assertAlmostEqual(events[-1]["time"], 1.4)
+
+    def test_flat_level_preserves_source_and_projects_ground_into_each_member(self):
+        level = load_flat_level(REPO_ROOT / "control" / "flat_level" / "superflat.blv")
+        combined = self.path / "combined.bsg"
+        placements = assemble_batch([self.bsg, self.bsg], combined, spacing=10)
+        shared = self.path / "shared"
+        shared.mkdir()
+        prepared = prepare_machine_bsg(combined, shared / "prepared.bsg", run_id="flat",
+                                       ground_y_offset=level.ground_y)
+        pos = ET.parse(prepared).find("./Global/Position")
+        self.assertEqual(float(pos.get("y")), 1 + level.ground_y)
+        self.assertEqual(self.bsg.read_text(encoding="utf-8"), SOURCE)
+        (shared / "flat_level.json").write_text(json.dumps({"ground_y": level.ground_y,
+                                                           "x": level.x, "z": level.z}), encoding="utf-8")
+        members = []
+        for index in range(2):
+            run = self.path / f"member-{index}"
+            run.mkdir()
+            members.append(BatchRequest(str(index), argparse.Namespace(
+                run_dir=str(run), batch_kind=".json", no_recorder=True), 0, self.path))
+        _publish_results(members, [(self.bsg, [])] * 2, placements, shared, {}, "")
+        moved = json.loads((self.path / "member-1" / "flat_level.json").read_text(encoding="utf-8"))
+        self.assertEqual(moved["x"], level.x - placements[1].offset[0])
+        self.assertEqual(moved["ground_y"], level.ground_y)
+
+    def test_native_flat_level_requires_a_blank_environment(self):
+        maps = REPO_ROOT / "control" / "flat_level"
+        level = load_flat_level(maps / "BuildArenaSuperflat.blv", native=True)
+        self.assertEqual(level.ground_y, 0.0)
+        with self.assertRaisesRegex(ValueError, "blank environment"):
+            load_flat_level(maps / "superflat.blv", native=True)
+
+    def test_queued_fallback_does_not_inherit_another_groups_explicit_variable(self):
+        args = argparse.Namespace(batch_env={"EMPTY_SETTING": ""}, batch_fingerprints={})
+        request = BatchRequest("member", args, 0, self.path)
+        worker = {"PULSE_SETTING": "0.8", "EMPTY_SETTING": "worker", "COMMON_SETTING": "shared"}
+        with patch.dict(os.environ, worker), patch("besiege_cli.run.cmd_run", return_value=0) as run:
+            self.assertEqual(execute_batch([request], self.path, worker_env_names=("PULSE_SETTING",)), {"member": 0})
+            environment = run.call_args.kwargs["controller_env"]
+            self.assertNotIn("PULSE_SETTING", environment)
+            self.assertEqual(environment["EMPTY_SETTING"], "")
+            self.assertEqual(environment["COMMON_SETTING"], "shared")
+            self.assertEqual(os.environ["PULSE_SETTING"], "0.8")
+
+    def test_live_member_receives_its_value_or_leaves_the_parameter_unset(self):
+        frame = SimpleNamespace(simulation_time=0., machine=SimpleNamespace(alive_block_count=None),
+                                records=np.empty(0, dtype=[("target_index", "i4"), ("valid", "i4")]))
+        table = {"schema": "test", "targets": [], "channels": []}
+        worker = {"PULSE_SETTING": "0.8", "UNSET_SETTING": "worker", ENV_CHANNEL_CATALOG: "catalog"}
+        scenarios = ({"PULSE_SETTING": "1.0", "UNSET_SETTING": None}, {})
+        with patch.dict(os.environ, worker), patch("besiege_cli.batch_live.subprocess.Popen") as spawn:
+            for i, values in enumerate(scenarios):
+                member = LiveMember.from_plan({
+                    "request_id": str(i), "controller": "controller.py", "run_dir": str(self.path / str(i)),
+                    "bsg": str(self.bsg), "offset": (0, 0, 0), "guid_map": {}, "block_index_map": {},
+                    "timeout": 1, "env": values,
+                })
+                member.attach(table, {"blocks": []}, frame, set(), {"PULSE_SETTING", "UNSET_SETTING"})
+                environment = spawn.call_args.kwargs["env"]
+                self.assertEqual(environment.get("PULSE_SETTING"), values.get("PULSE_SETTING"))
+                self.assertNotIn("UNSET_SETTING", environment)
+                self.assertEqual(environment[ENV_CHANNEL_CATALOG], "catalog")
 
     def test_full_queue_returns_each_members_exit_code(self):
         def execute(members, batch_dir):

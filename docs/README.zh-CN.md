@@ -26,6 +26,7 @@ DLC 内容和 ToolKit 来建造、运行机器。仓库不包含游戏、DLC 或
 - **[Construction Challenge](https://build-arena.github.io/ConstructionChallenge/)**：赛道、评分、规则与提交。
 - **[BuildArena 1.0 (ICML 2026)](https://build-arena.github.io/)**：原始基准、论文与项目页面。
 - **[控制指南](../control/README.md)**：运行命令、控制器、遥测与回放。
+- [精细搜索接口与示例](fine-search.zh-CN.md)说明如何声明可调参数、提交 Agent 策略和续跑实验。
 
 ## 配置前：先完成前置准备工作
 

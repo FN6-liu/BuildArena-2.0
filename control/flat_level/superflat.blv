@@ -1,0 +1,13 @@
+<Level>
+    <LevelSettings EditorVersion="0.8" Environment="Barren" />
+    <Objects>
+        <Object ID="1" Prefab="7000">
+            <Position x="0" y="62" z="0" />
+            <Scale x="1600" y="2" z="1600" />
+            <Data>
+                <Boolean key="bmt-lel-enable-physics">False</Boolean>
+                <String key="bmt-lel-name">BuildArena Flat Level</String>
+            </Data>
+        </Object>
+    </Objects>
+</Level>

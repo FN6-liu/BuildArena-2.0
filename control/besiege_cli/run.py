@@ -36,6 +36,7 @@ from controller_sdk.protocol import (
     ENV_MOD_DATA_DIR,
     ENV_RUN_DIR,
     ENV_RUN_ID,
+    FLAT_LEVEL_RECEIPT_FILE,
     PROTOCOL_BENCHMARK_FLAG_FILE,
     PROTOCOL_BENCHMARK_REPORT_FILE,
     TELEMETRY_MACHINE_SHA256_KEY,
@@ -61,14 +62,18 @@ from .orchestrator import BesiegeOrchestrator, OrchestratorTimeoutError
 from .compat import verify_compatibility
 from .control_bindings import build_control_bindings
 from .camera_edit import camera_path, select_camera_source, write_controller_machine
+from .flat_level import FlatLevel, FlatLevelSession, load_flat_level
+from .native_level import NATIVE_SCENE, NativeLevelSession
 from .paths import datacache_dir, mod_data_dir, resolve_besiege_data, resolve_channel_catalog
 from .preflight import PreflightError, expand_run_telemetry, reject_legacy_bsg
 from .recorder import is_recording, recording_state_path, start_recording, stop_recording
 from .run_status import RunStatus
 from .session import ensure_game, ensure_sandbox, ensure_fresh_sandbox
 from .timeline import (
+    PHYSICS_STEP_SECONDS,
     installed_timeline_payload,
     read_timeline_json,
+    release_timeline_controls,
     resolve_timeline_events,
     shift_timeline_events,
     write_timeline_json,
@@ -389,8 +394,9 @@ def _run_python_controller(
     recording: bool,
     start_simulation: Callable[[], None] | None = None,
     manual_camera_count: int = 0,
+    controller_env: dict[str, str] | None = None,
 ) -> None:
-    environment = dict(os.environ)
+    environment = dict(os.environ if controller_env is None else controller_env)
     environment[ENV_RUN_ID] = run_id
     environment[ENV_MOD_DATA_DIR] = str(data_dir.resolve())
     environment[ENV_MACHINE_BSG] = str(prepared_bsg.resolve())
@@ -404,11 +410,11 @@ def _run_python_controller(
         environment["BUILDARENA_CONTROLLER_READY"] = str(ready_path.resolve())
     else:
         environment.pop("BUILDARENA_CONTROLLER_READY", None)
-    control_root = str(Path(__file__).resolve().parents[1])
-    existing_python_path = environment.get("PYTHONPATH", "")
-    environment["PYTHONPATH"] = (
-        control_root + os.pathsep + existing_python_path if existing_python_path else control_root
-    )
+    control_root = Path(__file__).resolve().parents[1]
+    paths = [str(control_root), environment.get("PYTHONPATH", "")]
+    if controller_env is not None:
+        paths.append(str(control_root.parent))
+    environment["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(filter(None, paths)))
 
     controller_log = run_dir / "logs" / "controller.log"
     controller_log.parent.mkdir(parents=True, exist_ok=True)
@@ -500,7 +506,32 @@ def _write_live_telemetry_stats(run_dir: Path, data_dir: Path) -> None:
     )
 
 
-def cmd_run(args: argparse.Namespace) -> int:
+def cmd_run(args: argparse.Namespace, *, controller_env: dict[str, str] | None = None) -> int:
+    flat_path = getattr(args, "flat_level", None)
+    native_path = getattr(args, "native_level", None)
+    if flat_path and native_path:
+        raise PreflightError("Use --flat-level or --native-level once.")
+    path = native_path or flat_path
+    level = load_flat_level(path, native=bool(native_path)) if path else None
+    if flat_path and (args.sandbox != "BARREN EXPANSE" or args.edit_before_start):
+        raise PreflightError("--flat-level requires BARREN EXPANSE without --edit-before-start.")
+    besiege_data = resolve_besiege_data(args.besiege_data)
+    native = NativeLevelSession(besiege_data, level, timeout=args.timeout) if native_path else None
+    if native is not None:
+        if args.edit_before_start:
+            raise PreflightError("--native-level cannot be used with --edit-before-start.")
+        args = argparse.Namespace(**{**vars(args), "sandbox": NATIVE_SCENE})
+    flat_session = FlatLevelSession(besiege_data)
+    stale_level = flat_session.clear_request()
+    try:
+        return _cmd_run(args, besiege_data, flat_session, level, stale_level, native, controller_env)
+    finally:
+        flat_session.close()
+
+
+def _cmd_run(args: argparse.Namespace, besiege_data: Path, flat_session: FlatLevelSession,
+             level: FlatLevel | None, stale_level: bool, native: NativeLevelSession | None,
+             controller_env: dict[str, str] | None) -> int:
     recorder_enabled = not bool(getattr(args, "no_recorder", False))
     recorder_hz_arg = getattr(args, "recorder_hz", None)
     if not recorder_enabled and recorder_hz_arg is not None:
@@ -515,7 +546,6 @@ def cmd_run(args: argparse.Namespace) -> int:
     if args.bulk_batch is None and args.bulk_hz is not None:
         raise PreflightError("--bulk-hz and --bulk-batch must be given together.")
 
-    besiege_data = resolve_besiege_data(args.besiege_data)
     compat_notice = verify_compatibility(besiege_data)
 
     data_dir = mod_data_dir(besiege_data)
@@ -548,6 +578,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         )
     )
     run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / FLAT_LEVEL_RECEIPT_FILE).unlink(missing_ok=True)
     (run_dir / "logs").mkdir(parents=True, exist_ok=True)
     log = _RunnerLog(run_dir / "logs" / "runner.log")
     status = RunStatus(run_dir / "run_status.json", run_id=run_id)
@@ -559,7 +590,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     camera_info = None
     camera_original_guids: list[str] = []
     edit_before_start = bool(getattr(args, "edit_before_start", False))
-    reload_sandbox = bool(getattr(args, "reload_sandbox", False))
+    reload_sandbox = stale_level or bool(getattr(args, "reload_sandbox", False))
     if edit_before_start or getattr(args, "camera_bsg", None):
         try:
             saved_camera = camera_path(getattr(args, "camera_bsg", None), source=bsg_path, besiege_data=besiege_data)
@@ -582,6 +613,8 @@ def cmd_run(args: argparse.Namespace) -> int:
             log.close()
             return 1
     selection = expand_run_telemetry(args)
+    if level is not None:
+        level.check_spawn(bsg_path)
     prepared_bsg = run_dir / f"{bsg_path.stem}_prepared.bsg"
     prepare_machine_bsg(
         bsg_path,
@@ -589,6 +622,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         run_id=run_id,
         recorder_enabled=recorder_enabled,
         recorder_hz=recorder_hz,
+        ground_y_offset=level.ground_y if level is not None else 0.0,
     )
     _, _, prepared_data = parse_bsg(prepared_bsg, catalog_path=None)
     source_sha256 = str(prepared_data.get(TELEMETRY_SOURCE_SHA256_KEY) or file_sha256(bsg_path))
@@ -640,6 +674,14 @@ def cmd_run(args: argparse.Namespace) -> int:
             resolve_timeline_events(timeline["events"], channels),
             pre_hold,
         )
+        # Timeline playback has no live BAT4 stream for the hold loops below.
+        # The initial delay is already in the event times. Keep recording
+        # through the final delay with controls released, as in batch playback.
+        if post_hold > 0:
+            end = float(resolved_events[-1]["time"])
+            resolved_events.extend(release_timeline_controls(resolved_events, end))
+            resolved_events.append({**resolved_events[-1], "value": 0.0,
+                                    "time": end + max(PHYSICS_STEP_SECONDS, post_hold)})
         resolved_timeline = installed_timeline_payload(resolved_events, run_id=run_id)
         write_timeline_json(run_dir / "timeline_resolved.json", resolved_timeline)
         log.write(
@@ -650,15 +692,23 @@ def cmd_run(args: argparse.Namespace) -> int:
                 f"Timeline events shifted by {pre_hold}s so the first actuation "
                 "waits out the pre-controller hold."
             )
+        pre_hold = post_hold = 0.0
 
     log.write(
         f"Ensuring Besiege is running (launch-timeout={args.launch_timeout:.0f}s). "
         "After the window appears, ToolKit heartbeat and sandbox load can still take a minute."
     )
     ensure_game(orchestrator=orchestrator, besiege_data=besiege_data, timeout=args.launch_timeout)
-    (ensure_fresh_sandbox if reload_sandbox else ensure_sandbox)(
-        orchestrator=orchestrator, timeout=args.timeout, level=args.sandbox)
-    log.write(f"Sandbox ready: {args.sandbox!r}")
+    if native is not None:
+        native.load(orchestrator, run_id, run_dir)
+        log.write(f"Native level ready: {native.name!r}.")
+    else:
+        (ensure_fresh_sandbox if reload_sandbox else ensure_sandbox)(
+            orchestrator=orchestrator, timeout=args.timeout, level=args.sandbox)
+        log.write(f"Sandbox ready: {args.sandbox!r}")
+        if level is not None:
+            flat_session.activate(level, run_id, run_dir, timeout=args.timeout)
+            log.write(f"Flat level ready at world Y={level.ground_y:g}.")
 
     removed = clear_run_state(data_dir)
     if removed:
@@ -766,9 +816,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     stop_refresh = threading.Event()
     def start_simulation() -> None:
         nonlocal simulation_started, simulation_start_requested
-        sequence = orchestrator.send_command("start_sim")
         simulation_start_requested = True
-        orchestrator.wait_for_command_result(sequence, timeout=args.timeout)
+        if native is not None:
+            native.command("start")
+        else:
+            sequence = orchestrator.send_command("start_sim")
+            orchestrator.wait_for_command_result(sequence, timeout=args.timeout)
         orchestrator.wait_for_simulating(True, timeout=args.timeout)
         simulation_started = True
         _raise_on_run_error(orchestrator.read_state())
@@ -818,6 +871,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 run_id=run_id,
                 data_dir=data_dir,
                 prepared_bsg=controller_bsg,
+                controller_env=controller_env,
                 manual_camera_count=camera_info["controller_alive_count_camera_offset"] if camera_info is not None else 0,
                 catalog_path=catalog_path,
                 run_dir=run_dir,
@@ -891,7 +945,11 @@ def cmd_run(args: argparse.Namespace) -> int:
 
         if simulation_started or simulation_start_requested:
             try:
-                _stop_simulation(orchestrator, timeout=args.timeout)
+                if native is not None:
+                    native.command("stop")
+                    orchestrator.wait_for_simulating(False, timeout=args.timeout)
+                else:
+                    _stop_simulation(orchestrator, timeout=args.timeout)
                 log.write("Simulation stopped.")
             except (OrchestratorTimeoutError, Exception) as exc:  # noqa: BLE001
                 message = f"stop_sim failed: {exc}"
@@ -996,6 +1054,11 @@ def add_run_parser(subparsers: argparse._SubParsersAction, common_args) -> None:
         default="BARREN EXPANSE",
         help="Sandbox level scene name to run in (default: 'BARREN EXPANSE').",
     )
+    levels = parser.add_mutually_exclusive_group()
+    levels.add_argument("--flat-level", metavar="BLV",
+                        help="Apply a static flat test level in BARREN EXPANSE.")
+    levels.add_argument("--native-level", metavar="BLV",
+                        help="Load an independent flat BLV in the local level editor.")
     parser.add_argument("--reload-sandbox", action="store_true",
                         help="Unload and re-enter the sandbox before machine load or camera editing.")
     parser.add_argument("--catalog", default=None, help="Override the ToolKit-data-dir block_channel_catalog.json path.")
@@ -1137,6 +1200,6 @@ def add_run_parser(subparsers: argparse._SubParsersAction, common_args) -> None:
     )
     parser.add_argument(
         "--batch-env", action="append", default=[], metavar="NAME",
-        help="Forward this caller environment variable to its controller in batch mode (repeatable).",
+        help="Forward only this caller's value for this controller variable in batch mode (repeatable).",
     )
     parser.set_defaults(func=_dispatch_run)
