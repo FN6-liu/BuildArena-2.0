@@ -18,6 +18,7 @@ from buildarena.build import Machine
 from buildarena.history_json import prepare_history_json
 from buildarena.paths import get_saved_machine_dir, resolve_project_path
 from buildarena.rendering.structure import machine_from_history, structure_png
+from buildarena.rendering.trajectory import trajectory_png
 
 _state: dict[str, Machine] = {}
 DEFAULT_TOOLS_CONFIG_PATH = Path(__file__).with_name("mcp_tools.toml")
@@ -277,6 +278,18 @@ def render_machine_structure(history_json: str | None = None) -> Image:
     return Image(data=structure_png(machine), format="png")
 
 
+def render_trajectory_frame(trajectory_csv: str, sample_sequence: int | None = None,
+                            time_s: float | None = None, machine_bsg: str | None = None) -> Image:
+    """Return a PNG of recorded block poses at an exact sample_sequence or nearest recorded time_s.
+    Supply exactly one selector. Pass the candidate's telemetry.csv; its sibling machine_prepared.bsg
+    supplies the geometry unless machine_bsg is specified. Paths may be absolute or repository-relative.
+    The image labels actual time and observed block count. Flexible parts use their rest shape.
+    """
+    data = trajectory_png(resolve_project_path(path=trajectory_csv), sample_sequence=sample_sequence,
+                          time_s=time_s, machine_bsg=resolve_project_path(path=machine_bsg) if machine_bsg else None)
+    return Image(data=data, format="png")
+
+
 def _register_lifecycle_tools(*, config: dict) -> None:
     for fn in (
         create_machine_lifespan,
@@ -288,8 +301,10 @@ def _register_lifecycle_tools(*, config: dict) -> None:
         config=config, tool_name="save_machine"
     ):
         _register_tool(fn=save_machine)
-    if _group_enabled(config=config, group_name="query") and _tool_enabled(config=config, tool_name="render_machine_structure"):
-        _register_tool(fn=render_machine_structure)
+    if _group_enabled(config=config, group_name="query"):
+        for fn in (render_machine_structure, render_trajectory_frame):
+            if _tool_enabled(config=config, tool_name=fn.__name__):
+                _register_tool(fn=fn)
 
 
 def _register_machine_operation_tools(*, config: dict) -> None:

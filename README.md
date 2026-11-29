@@ -291,6 +291,13 @@ uv run python -m buildarena.rendering.structure control/examples/transforming_ca
 
 Omitting `--output` writes `<history-stem>.structure.png` next to the input file.
 
+To inspect a recorded run, call `render_trajectory_frame(trajectory_csv="experiment/trial-00001/simulation/telemetry.csv", time_s=0.76)`.
+Supply either an exact `sample_sequence` or an in-range simulation time in seconds. The tool selects the nearest recorded time and labels the actual sample, time and block coverage in the PNG. It reads the adjacent `machine_prepared.bsg`, or a matching `machine_bsg` supplied by the caller. For a batch run, use the individual candidate's files. Each view fits the observed blocks. Missing poses are omitted and flexible parts retain their rest shape.
+
+```powershell
+uv run python -m buildarena.rendering.trajectory experiment/trial-00001/simulation/telemetry.csv --sample-sequence 37 --output .local/frame-37.png
+```
+
 ## Render a build-history animation
 
 Render one valid-only history JSON into a continuously orbiting build animation,

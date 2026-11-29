@@ -261,6 +261,20 @@ uv run python -m buildarena.rendering.structure control/examples/transforming_ca
 
 省略 `--output` 时会在输入文件旁生成 `<历史文件名去掉扩展名>.structure.png`。
 
+### 查看仿真轨迹中的一帧
+
+Agent 可以把试验结果中 `metrics.trajectory_file` 的实际路径传给 `render_trajectory_frame`。例如，要看估算落地时机器各方块的位置，可传入 `time_s=metrics.landing[0]`。工具会从记录范围内选时间最近的一帧。也可以传入精确的 `sample_sequence`，两种选择方式只用一种。
+
+```python
+render_trajectory_frame(trajectory_csv="experiment/trial-00001/simulation/telemetry.csv", time_s=0.76)
+```
+
+默认使用 CSV 旁的 `machine_prepared.bsg`，也可通过 `machine_bsg` 指定与轨迹 GUID 匹配的存档。批量试验使用候选自己的运行目录。每张图自动取景，标出实际帧号、仿真时间和有姿态记录的方块数。缺少姿态的方块会省略；柔性连接件使用初始外形，图像只能反映逐块的位置和朝向。
+
+```powershell
+uv run python -m buildarena.rendering.trajectory experiment/trial-00001/simulation/telemetry.csv --sample-sequence 37 --output .local/frame-37.png
+```
+
 ## 渲染建造历史动画
 
 以有效操作历史 JSON 为唯一必需输入，自动生成连续环绕的搭建动画、去除背景鬼影帧、同步步骤字幕，并验证 MP4：

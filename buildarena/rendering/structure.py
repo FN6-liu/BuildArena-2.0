@@ -29,6 +29,11 @@ def structure_png(machine: Machine) -> bytes:
     """Return the current assembled geometry as a 1000 x 790 PNG."""
     if not machine.blocks:
         raise ValueError("Start or load a machine before rendering its structure.")
+    return render_meshes((block.name, block.outline) for block in machine.blocks.values())
+
+
+def render_meshes(meshes, *, caption=None) -> bytes:
+    """Render named meshes already expressed in a common, Y-up frame."""
     view = np.array([1.25, 0.63, 0.87])
     view /= np.linalg.norm(view)
     right = np.cross([0, 1, 0], view)
@@ -37,11 +42,10 @@ def structure_png(machine: Machine) -> bytes:
     colors = {"Boulder": (118, 128, 145), "Brace": (89, 100, 104),
               "Bomb Holder": (90, 107, 112), "Wheel": (101, 110, 125), "Ballast": (119, 127, 137)}
     faces, shades = [], []
-    for block in machine.blocks.values():
-        mesh = block.outline
+    for name, mesh in meshes:
         faces.append(mesh.triangles @ basis)
         light = 0.54 + 0.44 * np.abs(mesh.face_normals @ [-0.36, 0.80, 0.47])
-        shades.append(np.rint(light[:, None] * colors.get(block.name, (190, 151, 104))))
+        shades.append(np.rint(light[:, None] * colors.get(name, (190, 151, 104))))
     triangles = np.concatenate(faces)
     palette = np.concatenate(shades).astype(int)
     xy = triangles[:, :, :2]
@@ -55,7 +59,10 @@ def structure_png(machine: Machine) -> bytes:
     for index in np.argsort(triangles[:, :, 2].mean(axis=1), kind="stable"):
         draw.polygon(pixels[index].ravel().tolist(), fill=tuple(palette[index]))
     output = BytesIO()
-    canvas.resize(tuple(size), Image.Resampling.LANCZOS).save(output, format="PNG")
+    image = canvas.resize(tuple(size), Image.Resampling.LANCZOS)
+    if caption:
+        ImageDraw.Draw(image).text((16, 12), caption, fill=(40, 48, 52))
+    image.save(output, format="PNG")
     return output.getvalue()
 
 
@@ -68,6 +75,11 @@ def main():
     if path.suffix.lower() != ".png":
         parser.error("--output must be a PNG path")
     data = structure_png(machine_from_history(args.history))
+    save_png(path, data)
+    print(path.resolve())
+
+
+def save_png(path: Path, data: bytes):
     path.parent.mkdir(parents=True, exist_ok=True)
     stream = NamedTemporaryFile(dir=path.parent, delete=False)
     temp = Path(stream.name)
@@ -77,7 +89,6 @@ def main():
         temp.replace(path)
     finally:
         temp.unlink(missing_ok=True)
-    print(path.resolve())
 
 
 if __name__ == "__main__":
