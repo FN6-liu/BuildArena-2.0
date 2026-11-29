@@ -12,10 +12,12 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from mcp.server import FastMCP
+from mcp.server.fastmcp.utilities.types import Image
 
 from buildarena.build import Machine
 from buildarena.history_json import prepare_history_json
-from buildarena.paths import get_saved_machine_dir
+from buildarena.paths import get_saved_machine_dir, resolve_project_path
+from buildarena.rendering.structure import machine_from_history, structure_png
 
 _state: dict[str, Machine] = {}
 DEFAULT_TOOLS_CONFIG_PATH = Path(__file__).with_name("mcp_tools.toml")
@@ -265,6 +267,16 @@ def _register_tool(*, fn) -> None:
     mcp.add_tool(fn=fn, description=description)
 
 
+def render_machine_structure(history_json: str | None = None) -> Image:
+    """Return a PNG of the assembled machine. Omit history_json for the active build,
+    or pass an absolute or repository-relative valid-only build history JSON path.
+    Rendering a history does not change the active build. No game session is needed.
+    """
+    machine = (_get_specimen() if history_json is None else
+               machine_from_history(resolve_project_path(path=Path(history_json))))
+    return Image(data=structure_png(machine), format="png")
+
+
 def _register_lifecycle_tools(*, config: dict) -> None:
     for fn in (
         create_machine_lifespan,
@@ -276,6 +288,8 @@ def _register_lifecycle_tools(*, config: dict) -> None:
         config=config, tool_name="save_machine"
     ):
         _register_tool(fn=save_machine)
+    if _group_enabled(config=config, group_name="query") and _tool_enabled(config=config, tool_name="render_machine_structure"):
+        _register_tool(fn=render_machine_structure)
 
 
 def _register_machine_operation_tools(*, config: dict) -> None:

@@ -247,6 +247,20 @@ uv run python scripts/rebuild_from_record.py --record-json ".local/Machine/<mach
 
 重建会生成带新时间戳的机器输出。
 
+## 查看机器结构图
+
+在 BuildArena MCP 中调用 `render_machine_structure()`，Agent 会直接收到当前装配体的 1000 × 790 PNG。工具将各方块的外形网格放在建造坐标中，从固定斜视角正交投影。配置好 BuildArena 的方块资源后即可离线使用，无需启动游戏或安装 Blender。
+
+要查看已有候选，可调用 `render_machine_structure(history_json="control/examples/transforming_car_aerobatics/machine.json")`。工具会单独重建这份历史，也可在尚未创建活动机器时调用。输入为以 `start` 开头的有效操作历史 JSON，路径可以是绝对路径或相对仓库根目录的路径。更新后重启已有的 BuildArena MCP 服务，即可在 `query` 工具组中发现新工具。
+
+要将同一视图保存为文件，在仓库根目录运行：
+
+```powershell
+uv run python -m buildarena.rendering.structure control/examples/transforming_car_aerobatics/machine.json --output .local/car-structure.png
+```
+
+省略 `--output` 时会在输入文件旁生成 `<历史文件名去掉扩展名>.structure.png`。
+
 ## 渲染建造历史动画
 
 以有效操作历史 JSON 为唯一必需输入，自动生成连续环绕的搭建动画、去除背景鬼影帧、同步步骤字幕，并验证 MP4：

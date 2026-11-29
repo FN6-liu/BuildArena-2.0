@@ -277,6 +277,20 @@ uv run python scripts/rebuild_from_record.py --record-json ".local/Machine/<mach
 
 Rebuilding creates a new timestamped machine output.
 
+## View a machine's structure
+
+The BuildArena MCP tool `render_machine_structure()` returns a 1000 × 790 PNG of the active build. Each block's outline mesh is drawn in its assembled position from a fixed orthographic view. The renderer works offline with the configured BuildArena block assets. It requires neither a running game nor Blender.
+
+To inspect a saved candidate, call `render_machine_structure(history_json="control/examples/transforming_car_aerobatics/machine.json")`. It replays the history separately and can also be used before starting a machine lifespan. The MCP accepts absolute and repository-relative paths to valid-action history JSON files beginning with `start`. Restart an existing BuildArena MCP server after updating to discover the new tool in the `query` group.
+
+To save the same view, run the CLI from the repository root:
+
+```powershell
+uv run python -m buildarena.rendering.structure control/examples/transforming_car_aerobatics/machine.json --output .local/car-structure.png
+```
+
+Omitting `--output` writes `<history-stem>.structure.png` next to the input file.
+
 ## Render a build-history animation
 
 Render one valid-only history JSON into a continuously orbiting build animation,
