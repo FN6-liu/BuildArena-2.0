@@ -10,6 +10,7 @@ from typing import Any, Mapping, Sequence
 
 from buildarena.search import Evaluation, Parameter, Template, run_cma_search
 from buildarena.search.runner import simulate
+from buildarena.paths import PROJECT_ROOT
 
 from .model import Experiment
 from .scoring import score_telemetry
@@ -62,6 +63,8 @@ def template_from_experiment(experiment: Experiment, *, grid_step: float = 0.05)
         }
         if experiment.holder_guid:
             tracks[experiment.holder_guid] = ["position"]
+        for target, quantities in experiment.simulation.get("feedback_tracks", {}).items():
+            tracks[str(target)] = list(quantities)
         track_spec = folder / "track-spec.json"
         track_spec.write_text(json.dumps(tracks, indent=2) + "\n", encoding="utf-8")
         return CatapultControl(plan, track_spec)
@@ -75,6 +78,7 @@ def template_from_experiment(experiment: Experiment, *, grid_step: float = 0.05)
             "--recorder-hz", str(simulation.get("recorder_hz", 50)),
             "--pre-controller-hold", str(simulation.get("pre_controller_hold", 0)),
             "--post-completion-hold", str(simulation.get("post_completion_hold", 0)),
+            "--batch-spacing", str(simulation.get("batch_spacing", 100)),
             "--controller-timeout", str(
                 simulation.get("controller_timeout", max(60, experiment.duration * 4))
             ),
@@ -82,6 +86,11 @@ def template_from_experiment(experiment: Experiment, *, grid_step: float = 0.05)
         ]
         if simulation.get("reload_sandbox"):
             options.append("--reload-sandbox")
+        if native_level := simulation.get("native_level"):
+            level = Path(native_level)
+            if not level.is_absolute():
+                level = PROJECT_ROOT / level
+            options.extend(["--native-level", str(level.resolve(strict=True))])
         run = simulate(
             machine, Path(__file__).with_name("controller.py"), folder,
             sandbox=experiment.sandbox, options=options,

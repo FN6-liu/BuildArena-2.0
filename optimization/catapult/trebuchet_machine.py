@@ -118,7 +118,11 @@ def build_trebuchet(output_dir: str | Path, *, holder_face: str = "f12") -> dict
         "projectile_guid": manifest["guids"]["projectile"],
         "holder_guid": manifest["guids"]["holder"],
         "base_guids": [manifest["guids"]["starting_block"]],
-        "duration": 12.0,
+        # A 12-second controller caused the current native editor session to
+        # reset before completion and produced two recorder sessions. Keep the
+        # temporary test below that observed boundary so one candidate maps to
+        # one recorder session and can be scored unambiguously.
+        "duration": 8.0,
         "sandbox": "BARREN EXPANSE",
         "parameters": [
             {"name": "counterweight_mass", "min": 1.5, "max": 3.0},
@@ -160,6 +164,16 @@ def build_trebuchet(output_dir: str | Path, *, holder_face: str = "f12") -> dict
         "simulation": {
             "reload_sandbox": True, "batch_size": 1, "batch_spacing": 100,
             "batch_max_wait": 5, "telemetry_hz": 50, "recorder_hz": 50,
+            "native_level": str(
+                Path(__file__).resolve().parents[2]
+                / "control" / "flat_level" / "BuildArenaSuperflat.blv"
+            ),
+            "feedback_tracks": {
+                manifest["guids"]["starting_block"]: ["position", "direction"],
+                manifest["guids"]["projectile"]: ["position", "velocity"],
+                manifest["guids"]["holder"]: ["position"],
+                manifest["guids"]["spinner"]: ["angular_velocity"],
+            },
         },
     }
     experiment_path = output / "experiment.json"

@@ -124,3 +124,11 @@ categorical values remain fixed at defaults supplied by the outer search.
 Each run writes `trials.csv`, `search_result.json`, and one directory per simulation candidate. Failed runs receive `scoring.failure_score` instead of stopping the complete search.
 
 The scorer uses the projectile's first post-apex ground crossing, not its final rolling position. Its headline objective is forward range minus lateral-error and base-motion penalties. Keep all algorithms on the same machine, scoring configuration, simulation budget, and random-seed protocol for a fair comparison.
+
+The generated high-arc development machine now records a native
+`BuildArenaSuperflat.blv` path and per-candidate feedback tracks for the base,
+projectile, holder, and powered axle.  `template-cma` forwards the native level
+to the normal CLI, lets compatible candidates share one batch run, and returns
+the extracted track preview in each trial's metrics.  This remains a temporary
+small-search test fixture; replace its machine and parameter table when the
+outer-search handoff format is ready.

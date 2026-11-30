@@ -37,6 +37,7 @@ from controller_sdk.protocol import (
     atomic_write_bytes,
     atomic_write_json,
     read_json_retry,
+    read_shared_bytes,
 )
 from controller_sdk.snapshot import SnapshotUnavailableError
 from controller_sdk.telemetry_codec import (
@@ -212,8 +213,12 @@ class LiveMember:
         sequence = self.forwarded + 1
         path = self.protocol_dir / action_file_name(sequence)
         try:
-            raw = path.read_bytes()
-        except FileNotFoundError:
+            raw = read_shared_bytes(path)
+        except OSError:
+            # A controller publishes immutable actions atomically, but Windows
+            # or an antivirus scanner can retain a short-lived exclusive file
+            # handle after the rename. Treat that as "not ready" and retry on
+            # the next relay poll instead of failing only this batch member.
             return False, False
         action = decode_action(raw)
         if action.sequence != sequence:

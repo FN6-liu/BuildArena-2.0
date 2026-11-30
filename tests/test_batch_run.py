@@ -25,7 +25,7 @@ from besiege_cli.batch_queue import BatchRequest, coordinate_run
 from besiege_cli.batch_run import PHYSICS_STEP_SECONDS, _batch_timeline, _publish_results, _split_telemetry, execute_batch
 from besiege_cli.flat_level import load_flat_level
 from besiege_cli.machine import prepare_machine_bsg
-from controller_sdk.protocol import ENV_CHANNEL_CATALOG
+from controller_sdk.protocol import ARMED_FLAG_FILE, ENV_CHANNEL_CATALOG
 
 
 SOURCE = """<Machine name="Sample" bsgVersion="1">
@@ -76,6 +76,19 @@ class BatchRunTests(unittest.TestCase):
             self.assertEqual(rows[0]["block_guid"], ORIGINAL)
             self.assertEqual(float(rows[0]["x"]), index)
             self.assertEqual(rows[0]["machine_integrity"], "")
+
+    def test_transient_windows_action_lock_is_retried(self):
+        member = LiveMember.from_plan({
+            "request_id": "candidate", "controller": str(self.path / "controller.py"),
+            "run_dir": str(self.path / "run"), "bsg": str(self.bsg),
+            "offset": [0, 0, 0], "guid_map": {}, "block_index_map": {},
+            "tracked_guids": [], "timeout": 10, "cwd": str(self.path), "env": {},
+        })
+        member.protocol_dir.mkdir(parents=True)
+        (member.protocol_dir / ARMED_FLAG_FILE).write_text("armed\n", encoding="ascii")
+        with patch("besiege_cli.batch_live.read_shared_bytes", side_effect=PermissionError("busy")):
+            self.assertEqual(member.accept_action(), (False, False))
+        self.assertEqual(member.forwarded, 0)
 
     def test_short_timeline_releases_on_later_physics_step(self):
         placements = assemble_batch([self.bsg, self.bsg], self.path / "combined.bsg", spacing=10)

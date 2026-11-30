@@ -57,6 +57,9 @@ class Experiment:
         values = (self.projectile_guid, *self.base_guids)
         if self.holder_guid:
             values += (self.holder_guid,)
+        feedback_tracks = self.simulation.get("feedback_tracks", {})
+        if isinstance(feedback_tracks, dict):
+            values += tuple(str(guid) for guid in feedback_tracks)
         return tuple(dict.fromkeys(value.lower() for value in values))
 
     def decode(self, unit_values: list[float]) -> dict[str, float | int]:
@@ -168,6 +171,13 @@ def load_experiment(path: str | Path, *, require_machine: bool = True) -> Experi
     scoring = dict(raw.get("scoring") or {})
     if "holder_separation" in scoring and not holder:
         raise ValueError("holder_guid is required when scoring.holder_separation is set.")
+    simulation = dict(raw.get("simulation") or {})
+    feedback_tracks = simulation.get("feedback_tracks", {})
+    if not isinstance(feedback_tracks, dict):
+        raise ValueError("simulation.feedback_tracks must be an object")
+    if any(not str(guid).strip() or not isinstance(fields, list) or not fields
+           for guid, fields in feedback_tracks.items()):
+        raise ValueError("Each feedback track needs a GUID and nonempty quantity list")
     experiment = Experiment(
         path=path,
         machine=machine,
@@ -179,7 +189,7 @@ def load_experiment(path: str | Path, *, require_machine: bool = True) -> Experi
         parameters=parameters,
         plan=dict(raw.get("plan") or {}),
         scoring=scoring,
-        simulation=dict(raw.get("simulation") or {}),
+        simulation=simulation,
     )
     # Resolve a midpoint candidate now so invalid references fail before a game is launched.
     experiment.render_plan(experiment.decode([0.5] * len(parameters)))

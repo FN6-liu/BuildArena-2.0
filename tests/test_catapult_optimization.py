@@ -193,6 +193,25 @@ class CatapultOptimizationTests(unittest.TestCase):
             self.assertEqual(plan["sliders"][0]["value"], 1.4)
             self.assertEqual(plan["events"][0]["time"], 2.0)
 
+    def test_feedback_tracks_are_added_to_runtime_targets_and_artifact(self):
+        with TemporaryDirectory() as directory:
+            config = _configuration(Path(directory))
+            raw = json.loads(config.read_text(encoding="utf-8"))
+            raw["simulation"] = {
+                "feedback_tracks": {"spinner": ["angular_velocity"]},
+            }
+            config.write_text(json.dumps(raw), encoding="utf-8")
+            experiment = load_experiment(config)
+            self.assertIn("spinner", experiment.tracked_guids)
+            template = template_from_experiment(experiment, grid_step=0.2)
+            folder = Path(directory) / "candidate"
+            folder.mkdir()
+            artifact = template.control(
+                {"mass": 1.4, "release": 2.0}, template.build({}, folder), folder,
+            )
+            tracks = json.loads(artifact.track_spec.read_text(encoding="utf-8"))
+            self.assertEqual(tracks["spinner"], ["angular_velocity"])
+
     def test_template_cma_uses_native_template_lifecycle(self):
         with TemporaryDirectory() as directory:
             def build(design, folder):
