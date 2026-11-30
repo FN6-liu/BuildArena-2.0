@@ -167,7 +167,17 @@ TEMPLATE = replace(TEMPLATE, key="boulder-first-landing/v1", evaluate=evaluate)
 | `origin`、`apex`、`landing` | 首帧、已观察段的最高点、估算落地点，均为 `[仿真秒, 球心X, 球心Y, 球心Z]`。 |
 | `path_samples`、`landing_bracket_s`、`landing_method` | 最多 12 个代表点、判定涉及的两帧时间以及插值或近地采样方式。 |
 | `damage` | 检查整段记录，包括落地后。非巨石方块出现有效生命值低于上限或烧毁标记时为 `part_damage_observed`。方块停止上报、整机完整度或存活数下降时为 `possible_damage`。有可用健康或整机数据且未发现信号时为 `no_obvious_damage_observed`，缺乏证据时为 `unknown`。摘要含覆盖方块数及最多 12 条证据。 |
+| `events`、`event_coverage` | 关键事件按时间排序，包含仿真秒数、涉及的 GUID 和方块名、判定区间和回看帧号。覆盖信息给出可观测容器数、结构件对数和省略的故障标签数。 |
 | `payload_guid`、`trajectory_file` | 按 GUID 和时间定位完整 CSV，可复核个别方块和异常前后的轨迹。 |
+
+每次投石评分都会生成以下标签。可把 `events[i].sample_sequence` 和 `trajectory_file` 传给 `render_trajectory_frame` 回看，或分别查看 `sample_bracket` 的两端。
+
+- `payload_clear_of_holder`：首帧的球与唯一候选 Bomb Holder 包围盒相交，随后球面完全离开随容器旋转的碰撞包围盒，间隙超过 0.02 游戏单位并持续三帧。时间戳取首次越过阈值的帧；实际解除接触可能更早。自制容器和初始归属不清的巨石不会产生这个标签。
+- `first_landing`：沿用评分器的球心、球半径、地面高度和既有首次落地判据。`time_s` 可能是两帧之间的插值，`sample_sequence` 指向后一帧。
+- `part_health_depleted`：连续两帧的有效生命值从正值降到零或以下，记录该零件首次出现这一变化的时间。
+- `possible_structure_detachment`：只比较起始方块、单双木块与原木之间的初始邻近对。用双方碰撞包围盒的各自轴向检查间隙，初始间隙至多 0.15，之后间隙大于 0.25 且持续三帧才标记。该事件只能证明两个原本邻近的部件拉开，无法证明它们曾有物理关节或关节何时断裂。
+
+几何标签的 `time_bracket_s` 表示阈值穿越区间，`confirmed_sequence` 是确认持续性的第三帧。缺失帧不会用于跨帧确认。脱离和落地标签优先保留，零件故障最多返回最早的 16 条。空事件列表需结合 `event_coverage` 解读。
 
 批量运行时，评分器读取各候选拆分后的 CSV。整机完整度和存活数属于合并场景，拆分后为空。各机器仍可使用自己的逐块生命值、烧毁标记和跟踪记录。关节断裂可能不会扣除生命值，故障摘要不能证明所有连接完好。损坏诊断不改变距离分数。
 
