@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 
 from .evaluator import BesiegeEvaluator
+from .framework import cma_es_template_search, template_from_experiment
 from .model import load_experiment
 from .scoring import score_telemetry
 from .search import cma_es_search, random_search
@@ -48,12 +49,16 @@ def main() -> int:
 
     search = subparsers.add_parser("search", help="Run random search or CMA-ES in Besiege.")
     search.add_argument("config", type=Path)
-    search.add_argument("--method", choices=("random", "cma-es"), default="random")
+    search.add_argument("--method", choices=("random", "cma-es", "template-cma"), default="random")
     search.add_argument("--output", type=Path, required=True)
     search.add_argument("--seed", type=int, default=0)
     search.add_argument("--evaluations", type=int, default=32)
     search.add_argument("--generations", type=int, default=10)
     search.add_argument("--population", type=int)
+    search.add_argument(
+        "--grid-step", type=float, default=0.05,
+        help="Legal native Parameter grid spacing used by template-cma (default: 0.05).",
+    )
     args = parser.parse_args()
 
     experiment = load_experiment(args.config)
@@ -72,6 +77,16 @@ def main() -> int:
             parser.error("--count must be positive")
         saved = json.loads(args.result.read_text(encoding="utf-8"))["best"]
         candidate = saved["parameters"]
+        expected = {spec.name for spec in experiment.parameters}
+        if set(candidate) != expected:
+            unqualified = {
+                name.removeprefix("control."): value
+                for name, value in candidate.items()
+                if name.startswith("control.")
+            }
+            if set(unqualified) != expected:
+                raise ValueError("Saved best parameters do not match this catapult experiment.")
+            candidate = unqualified
         experiment.render_plan(candidate)
         experiment = replace(experiment, simulation={**experiment.simulation, "batch_size": 1})
         evaluator = BesiegeEvaluator(experiment, args.output)
@@ -104,10 +119,17 @@ def main() -> int:
             experiment, evaluator, evaluations=args.evaluations,
             batch_size=int(experiment.simulation.get("batch_size", 1)), seed=args.seed,
         )
-    else:
+    elif args.method == "cma-es":
         result = cma_es_search(
             experiment, evaluator, generations=args.generations,
             population_size=args.population, seed=args.seed,
+        )
+    else:
+        template = template_from_experiment(experiment, grid_step=args.grid_step)
+        result = cma_es_template_search(
+            template, args.output, generations=args.generations,
+            population_size=args.population, seed=args.seed,
+            failure_score=float(experiment.scoring.get("failure_score", -100.0)),
         )
     _write_result(args.output, result)
     if "holder_separation" in experiment.scoring and all(

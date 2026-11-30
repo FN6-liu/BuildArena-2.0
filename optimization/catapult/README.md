@@ -102,6 +102,23 @@ uv run python -m optimization.catapult.runner search datacache\catapult\experime
   --method cma-es --generations 10 --population 8 --output datacache\catapult\cma-001
 ```
 
+Use the native `buildarena.search.Parameter` and `Template` lifecycle while
+retaining CMA-ES for ordered numeric parameters with:
+
+```powershell
+uv run python -m optimization.catapult.runner search `
+  datacache\catapult\trebuchet-high-arc-stable\experiment.json `
+  --method template-cma --generations 10 --population 8 `
+  --output datacache\catapult\template-cma-001
+```
+
+`template-cma` declares the experiment ranges as finite native parameter grids,
+snaps each continuous CMA-ES proposal to the nearest legal grid value, and
+uses the native build/control/evaluate lifecycle.  The latest named telemetry
+track extractor records projectile, holder, and base feedback for every run.
+Only ordered numeric parameters are eligible for CMA-ES; keep topology and
+categorical choices fixed at an outer-search anchor.
+
 Each run writes `trials.csv`, `search_result.json`, and one directory per simulation candidate. Failed runs receive `scoring.failure_score` instead of stopping the complete search.
 
 The scorer uses the projectile's first post-apex ground crossing, not its final rolling position. Its headline objective is forward range minus lateral-error and base-motion penalties. Keep all algorithms on the same machine, scoring configuration, simulation budget, and random-seed protocol for a fair comparison.

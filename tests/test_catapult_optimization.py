@@ -7,8 +7,12 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from optimization.catapult.model import load_experiment
+from optimization.catapult.framework import (
+    GridSpaceExperiment, cma_es_template_search, template_from_experiment,
+)
 from optimization.catapult.scoring import score_telemetry
 from optimization.catapult.search import cma_es_search, random_search
+from buildarena.search import Evaluation, Parameter, Template
 
 
 def _configuration(path: Path) -> Path:
@@ -177,6 +181,51 @@ class CatapultOptimizationTests(unittest.TestCase):
                 experiment, objective, generations=18, population_size=8, seed=11
             )
             self.assertGreater(result.best.score, -0.08)
+
+    def test_native_parameter_grid_snaps_cma_values_and_keeps_anchor(self):
+        space = {
+            "design.mode": Parameter(("short", "long"), "short", "arm mode"),
+            "control.mass": Parameter.grid(1.0, 2.0, 0.25, 1.5, "mass"),
+        }
+        experiment = GridSpaceExperiment(space, vary=["control.mass"], anchor={"design.mode": "long"})
+        self.assertEqual(experiment.decode([0.61]), {"design.mode": "long", "control.mass": 1.5})
+
+    def test_fixed_experiment_exposes_native_parameter_template(self):
+        with TemporaryDirectory() as directory:
+            experiment = load_experiment(_configuration(Path(directory)))
+            template = template_from_experiment(experiment, grid_step=0.2)
+            self.assertEqual(set(template.space), {"control.mass", "control.release"})
+            folder = Path(directory) / "candidate"
+            folder.mkdir()
+            machine = template.build({}, folder)
+            artifact = template.control({"mass": 1.4, "release": 2.0}, machine, folder)
+            plan = json.loads(artifact.plan.read_text(encoding="utf-8"))
+            self.assertEqual(plan["sliders"][0]["value"], 1.4)
+            self.assertEqual(plan["events"][0]["time"], 2.0)
+
+    def test_template_cma_uses_native_template_lifecycle(self):
+        with TemporaryDirectory() as directory:
+            def build(design, folder):
+                return design["width"]
+
+            def control(control, machine, folder):
+                return control["pulse"]
+
+            def evaluate(machine, pulse, folder):
+                score = -((machine - 3) ** 2) - ((pulse - 0.6) ** 2)
+                return Evaluation(score, {"width": machine, "pulse": pulse})
+
+            template = Template("fake/v1", {
+                "design.width": Parameter.grid(1, 5, 1, 2, "width"),
+                "control.pulse": Parameter.grid(0.2, 1.0, 0.2, 0.4, "pulse"),
+            }, build, control, evaluate)
+            result = cma_es_template_search(
+                template, directory, generations=12, population_size=8, seed=9,
+            )
+            self.assertEqual(result.method, "template-cma")
+            self.assertGreater(result.best.score, -0.05)
+            reports = list((Path(directory) / "runs").glob("*/evaluation.json"))
+            self.assertEqual(len(reports), 96)
 
 
 if __name__ == "__main__":
