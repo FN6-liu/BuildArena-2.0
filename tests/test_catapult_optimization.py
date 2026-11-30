@@ -7,9 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from optimization.catapult.model import load_experiment
-from optimization.catapult.framework import (
-    GridSpaceExperiment, cma_es_template_search, template_from_experiment,
-)
+from optimization.catapult.framework import cma_es_template_search, template_from_experiment
 from optimization.catapult.scoring import score_telemetry
 from optimization.catapult.search import cma_es_search, random_search
 from buildarena.search import Evaluation, Parameter, Template
@@ -182,14 +180,6 @@ class CatapultOptimizationTests(unittest.TestCase):
             )
             self.assertGreater(result.best.score, -0.08)
 
-    def test_native_parameter_grid_snaps_cma_values_and_keeps_anchor(self):
-        space = {
-            "design.mode": Parameter(("short", "long"), "short", "arm mode"),
-            "control.mass": Parameter.grid(1.0, 2.0, 0.25, 1.5, "mass"),
-        }
-        experiment = GridSpaceExperiment(space, vary=["control.mass"], anchor={"design.mode": "long"})
-        self.assertEqual(experiment.decode([0.61]), {"design.mode": "long", "control.mass": 1.5})
-
     def test_fixed_experiment_exposes_native_parameter_template(self):
         with TemporaryDirectory() as directory:
             experiment = load_experiment(_configuration(Path(directory)))
@@ -224,8 +214,8 @@ class CatapultOptimizationTests(unittest.TestCase):
             )
             self.assertEqual(result.method, "template-cma")
             self.assertGreater(result.best.score, -0.05)
-            reports = list((Path(directory) / "runs").glob("*/evaluation.json"))
-            self.assertEqual(len(reports), 96)
+            trials = list(Path(directory).glob("trial-*"))
+            self.assertEqual(len(trials), 97)
 
 
 if __name__ == "__main__":

@@ -112,12 +112,14 @@ uv run python -m optimization.catapult.runner search `
   --output datacache\catapult\template-cma-001
 ```
 
-`template-cma` declares the experiment ranges as finite native parameter grids,
-snaps each continuous CMA-ES proposal to the nearest legal grid value, and
-uses the native build/control/evaluate lifecycle.  The latest named telemetry
-track extractor records projectile, holder, and base feedback for every run.
-Only ordered numeric parameters are eligible for CMA-ES; keep topology and
-categorical choices fixed at an outer-search anchor.
+`template-cma` is now a compatibility wrapper around the repository-level
+`buildarena.search.run_cma_search` implementation.  It declares this local
+experiment's ranges as finite native parameter grids, snaps each continuous
+CMA-ES proposal to the nearest legal value, and uses the standard
+build/control/evaluate lifecycle.  The named telemetry extractor records
+projectile, holder, and base feedback for every run.  Generic templates must
+explicitly list the ordered numeric parameters passed to CMA-ES; topology and
+categorical values remain fixed at defaults supplied by the outer search.
 
 Each run writes `trials.csv`, `search_result.json`, and one directory per simulation candidate. Failed runs receive `scoring.failure_score` instead of stopping the complete search.
 
