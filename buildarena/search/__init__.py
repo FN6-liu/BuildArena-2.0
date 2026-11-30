@@ -22,6 +22,7 @@ __all__ = ["Parameter", "Template", "Evaluation", "BuildRejected", "RunFailed", 
 
 # Each concurrent evaluator passes its own wave width to the regular simulate() API.
 _simulation_width = ContextVar("buildarena_simulation_width", default=1)
+_simulation_feedback = ContextVar("buildarena_simulation_feedback", default=None)
 
 
 class BuildRejected(Exception):
@@ -67,16 +68,23 @@ def _prepare(template, params, folder):
 
 def _score(template, machine, controller, folder, width):
     token = _simulation_width.set(width)
+    feedback = {}
+    feedback_token = _simulation_feedback.set(feedback)
     try:
         result = template.evaluate(machine, controller, folder)
+    except RunFailed as exc:
+        if feedback:
+            exc.metrics = {**(exc.metrics or {}), **feedback}
+        raise
     finally:
+        _simulation_feedback.reset(feedback_token)
         _simulation_width.reset(token)
     if not isinstance(result, Evaluation) or type(result.score) not in (int, float):
         raise TypeError("evaluate must return Evaluation with a numeric score")
     if not math.isfinite(result.score) or not isinstance(result.metrics, dict):
         raise ValueError("Expected a finite score and a JSON metrics object")
     json.dumps(result.metrics, allow_nan=False)
-    return dict(status="ok", score=result.score, metrics=result.metrics)
+    return dict(status="ok", score=result.score, metrics={**result.metrics, **feedback})
 
 
 def _evaluate_wave(template, selected, root, state, batch, checkpoint):

@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 import sys
 from collections.abc import Callable
+from typing import Any
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -19,6 +20,7 @@ from buildarena.history_json import prepare_history_json
 from buildarena.paths import get_saved_machine_dir, resolve_project_path
 from buildarena.rendering.structure import machine_from_history, structure_png
 from buildarena.rendering.trajectory import trajectory_png
+from buildarena.telemetry_tracks import extract_tracks
 
 _state: dict[str, Machine] = {}
 DEFAULT_TOOLS_CONFIG_PATH = Path(__file__).with_name("mcp_tools.toml")
@@ -290,6 +292,20 @@ def render_trajectory_frame(trajectory_csv: str, sample_sequence: int | None = N
     return Image(data=data, format="png")
 
 
+def extract_telemetry_tracks(trajectory_csv: str, tracks: dict[str, list[str]],
+                             machine_bsg: str | None = None) -> dict[str, Any]:
+    """Extract per-instance time series by exact authored block name or GUID.
+
+    Example tracks: {"Starting Block":["direction","position"], "Wheel":["angular_velocity"]}.
+    Quantities: position, direction (world direction of local +Z), rotation (xyzw),
+    velocity, angular_velocity, or a numeric recorder column. Returns first/last samples,
+    counts, available names, unmatched targets and a path to the full series JSON.
+    A legacy CSV needs its matching prepared BSG alongside it or supplied explicitly.
+    """
+    return extract_tracks(resolve_project_path(path=trajectory_csv), tracks,
+                          resolve_project_path(path=machine_bsg) if machine_bsg else None)
+
+
 def _register_lifecycle_tools(*, config: dict) -> None:
     for fn in (
         create_machine_lifespan,
@@ -302,7 +318,7 @@ def _register_lifecycle_tools(*, config: dict) -> None:
     ):
         _register_tool(fn=save_machine)
     if _group_enabled(config=config, group_name="query"):
-        for fn in (render_machine_structure, render_trajectory_frame):
+        for fn in (render_machine_structure, render_trajectory_frame, extract_telemetry_tracks):
             if _tool_enabled(config=config, tool_name=fn.__name__):
                 _register_tool(fn=fn)
 

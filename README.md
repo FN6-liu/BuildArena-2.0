@@ -298,6 +298,12 @@ Supply either an exact `sample_sequence` or an in-range simulation time in secon
 uv run python -m buildarena.rendering.trajectory experiment/trial-00001/simulation/telemetry.csv --sample-sequence 37 --output .local/frame-37.png
 ```
 
+## Extract telemetry by block and quantity
+
+Managed run CSVs include the authored `block_name` and numeric `block_type_id` alongside the instance GUID. Call `extract_telemetry_tracks(trajectory_csv=path, tracks={"Starting Block": ["direction"], "Wheel": ["angular_velocity"]})` to return per-instance previews and the path to the full series. Each row contains the sample sequence, simulation time and selected quantities. Older CSVs use the matching prepared BSG to resolve names.
+
+Pass `--track-spec control/examples/telemetry-tracks.json` to a search or provide its absolute path to `besiege_cli run` to extract the requested series automatically for every recorded candidate. Both the run summary and search feedback include the result. [Field and output reference](docs/README.zh-CN.md#按方块和物理量读取遥测)
+
 ## Render a build-history animation
 
 Render one valid-only history JSON into a continuously orbiting build animation,

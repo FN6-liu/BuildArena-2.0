@@ -3,6 +3,7 @@
 import argparse
 from importlib import import_module
 import json
+import os
 from pathlib import Path
 
 from . import run_batch
@@ -13,6 +14,7 @@ def main():
     parser.add_argument("template", help="Importable Python module exporting TEMPLATE")
     parser.add_argument("--out", required=True, type=Path, help="Persistent experiment directory")
     parser.add_argument("--policy", type=Path, help="Agent policy JSON file")
+    parser.add_argument("--track-spec", type=Path, help="Extract named quantities for every recorded candidate")
     parser.add_argument("--chat", action="store_true", help="Hand the next strategy decision back to this chat")
     parser.add_argument("--reply", type=Path, help="JSON reply to the outstanding --chat request")
     parser.add_argument("--batch-size", type=int, default=4)
@@ -21,6 +23,8 @@ def main():
     parser.add_argument("--budget", type=int, required=True, help="Total number of trials across batches")
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
+    if args.track_spec:
+        os.environ["BUILDARENA_TRACK_SPEC"] = str(args.track_spec.resolve(strict=True))
     template = import_module(args.template).TEMPLATE
     rule = json.loads(args.policy.read_text(encoding="utf-8-sig")) if args.policy else None
     reply = None
